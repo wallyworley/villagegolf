@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<title>Open tee times map</title>
+<!-- MOCKUP for review: not linked from the app and not production code. -->
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/css/heatmap.css">
+<link rel="stylesheet" href="/static/heatmap-map-mockup/map.css">
+<script src="/static/vendor/leaflet/leaflet.js" defer></script>
+<script src="/static/heatmap-map-mockup/map.js" defer></script>
+</head>
+<body>
+<header class="band">
+  <div class="band-inner">
+    <div class="mark" aria-hidden="true">VF</div>
+    <h1>Open tee times</h1>
+    <a class="band-link" href="/">Book a time</a>
+  </div>
+</header>
+<nav class="view-switch" aria-label="Choose a view">
+  <a href="/heatmap">Grid</a>
+  <a href="/heatmap/map" aria-current="page">Map</a>
+</nav>
+<main>
+  <section class="party" aria-labelledby="party-label">
+    <p id="party-label" class="party-label">Golfers in your group</p>
+    <div class="party-buttons" role="group" aria-labelledby="party-label">
+      <button type="button" data-party="1" aria-pressed="false">1</button>
+      <button type="button" data-party="2" aria-pressed="true">2</button>
+      <button type="button" data-party="3" aria-pressed="false">3</button>
+      <button type="button" data-party="4" aria-pressed="false">4</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="picker-label">
+    <p id="picker-label" class="party-label">Pick a day and time</p>
+    <div id="picker" class="picker" role="grid" aria-labelledby="picker-label"></div>
+  </section>
+
+  <p id="caption" class="caption" aria-live="polite">Loading open times</p>
+
+  <div class="map-wrap">
+    <div id="map" class="map" role="region" aria-label="Map of courses with open tee times"></div>
+    <button type="button" id="locate" class="map-locate">Show where I am</button>
+  </div>
+  <p id="map-hint" class="fine map-hint"></p>
+
+  <ul class="legend" aria-label="Map color key">
+    <li><span class="swatch green" aria-hidden="true"></span>Green: 3 or more times fit your group</li>
+    <li><span class="swatch yellow" aria-hidden="true"></span>Yellow: 1 or 2 times fit</li>
+    <li><span class="swatch red" aria-hidden="true"></span>Red: no time fits your group</li>
+    <li><span class="swatch unknown" aria-hidden="true"></span>Gray: not loaded yet, or already past</li>
+  </ul>
+  <p class="fine">Zoomed out, each bubble is an area of The Villages: green when at least half its courses have room. Zoom in or tap a bubble to see each course. Tap a course for its times.</p>
+  <div id="unmatched" class="unmatched" hidden>
+    <p class="party-label">Not on the map</p>
+    <ul id="unmatched-list"></ul>
+  </div>
+</main>
+
+<dialog id="detail" class="detail" aria-labelledby="detail-title">
+  <form method="dialog" class="detail-close-form"><button type="submit" class="detail-close" aria-label="Close">&times;</button></form>
+  <p class="detail-kicker" id="detail-kicker"></p>
+  <h2 id="detail-title"></h2>
+  <p class="detail-sub" id="detail-sub"></p>
+  <ul class="time-chips" id="detail-times"></ul>
+  <div class="detail-foot">
+    <p>Times go quickly. When you search on the booking page, you see exactly what's open right now.</p>
+    <a class="book-link" href="/">Book a time</a>
+  </div>
+</dialog>
+</body>
+</html>

@@ -19,3 +19,7 @@ __pycache__
 .DS_Store
 tests
 docs/screenshots
+
+# Heat map cache (regenerated from the Villages site)
+heatmap_cache.json
+heatmap_cache.json.tmp

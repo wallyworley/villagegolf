@@ -26,6 +26,8 @@ key in your backups. Do not rotate either key as part of a routine deployment.
 - Golf cart route previews with mileage, estimated travel time, and written
   directions; origin can be current location or a saved home pin.
 - Reservation calendar export and a configurable arrival buffer.
+- An open-tee-time heat map at `/heatmap` for signed-in golfers: the next three
+  days by time of day across every course, sized to your group.
 
 Course and route data are separate from the stateful golf booking browser.
 Opening a map cannot navigate away from the upstream tee-time selection page.

@@ -538,6 +538,7 @@
 
   <div class="app-view active" id="view-book">
   <aside class="install-card" id="install-card" aria-labelledby="install-card-title" hidden></aside>
+  <div id="heatmap-link" style="margin-bottom:16px;" hidden><a class="secondary-btn full-width-btn" href="/heatmap">See where times are open</a></div>
 
   <div class="sec" id="sec-date">
     <div class="sec-hdr"><div class="sec-icon"><svg class="ic"><use href="#i-cal"/></svg></div>
@@ -952,6 +953,7 @@ function showScreen(id){
 function enterApp(d){
   BUDDIES=d.buddies||[];
   S.email=d.email||'';
+  document.getElementById('heatmap-link').hidden=!d.heatmap;
   updateHeader(d.display_name || d.username, d.primary);
   buildGolfers();
   buildDates();

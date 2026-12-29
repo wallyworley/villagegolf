@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, request, session, send_from_directory
+from flask import Flask, Response, jsonify, redirect, request, session, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from course_metadata import BAND_KEYS
@@ -331,6 +331,13 @@ class GolfWorker:
             return
         with self._inflight_lock:
             self._inflight.pop(key, None)
+
+    def is_idle(self):
+        """True when no job is running or queued. Read-only: background readers
+        (the heat map) use it to wait for golfers instead of queueing ahead of them."""
+        with self._current_lock:
+            running = self._current["method"] is not None
+        return not running and self._job_q.empty()
 
     def call(self, method_name, request_id="-", action=None, exclusive_key=None, **kwargs):
         if not self._thread.is_alive():
@@ -992,7 +999,7 @@ def track_worker_activity():
 
 # App shell pages and the service worker must always revalidate so a deploy
 # reaches every device on its next visit.
-_NO_CACHE_PAGES = frozenset({"/", "/install", "/help", "/offline", "/sw.js", "/manifest.webmanifest"})
+_NO_CACHE_PAGES = frozenset({"/", "/install", "/help", "/offline", "/heatmap", "/heatmap/map", "/sw.js", "/manifest.webmanifest"})
 
 
 @app.after_request
@@ -1126,7 +1133,189 @@ def _enqueue_push_for_booking(result, username, request_id):
     return ids  # the reminder is not delivered by the post-booking thread
 
 
+# ── Heat map ───────────────────────────────────────────────────────────
+# Signed-in golfers can see where open tee times are over the next three days.
+# The pages and both APIs need a session. One registered account (HEATMAP_ACCOUNT) runs the
+# read-only tee-time search in the background, and page opens read the cache.
+# See heatmap.py. Without HEATMAP_ACCOUNT nothing is fetched, and
+# DISABLE_REQUEST_WATCHER=1 keeps tests and previews off the Villages site.
+import heatmap
+
+_HEATMAP_ACCOUNT = (os.environ.get("HEATMAP_ACCOUNT") or "").strip()
+_HEATMAP_REFRESH_ENABLED = os.environ.get("DISABLE_REQUEST_WATCHER") != "1"
+# A golfer who used a worker route this recently may be about to book, so the
+# heat map waits (the same window that protects a mid-shopping browser session).
+_HEATMAP_GOLFER_QUIET_SECONDS = 300
+_HEATMAP_OWNER_ACTIVE_SECONDS = _REMINDER_ACTIVITY_WINDOW_SECONDS
+_HEATMAP_DATE_RE = re.compile(r"\d{8}")
+
+
+def _heatmap_cache_path():
+    explicit = (os.environ.get("HEATMAP_CACHE_PATH") or "").strip()
+    if explicit:
+        return explicit
+    return os.path.join(os.path.dirname(os.path.abspath(user_store._DB_PATH)), "heatmap_cache.json")
+
+
+def _heatmap_account():
+    """(username, profile, golfer ID) for the heat map account, or (None, None, None)
+    when it is unset, not registered, or missing credentials or a golfer ID."""
+    if not _HEATMAP_ACCOUNT:
+        return None, None, None
+    username = _canonical_username(_HEATMAP_ACCOUNT)
+    profile = _get_user(username)
+    golfer_id = str(((profile or {}).get("primary") or {}).get("id") or "").strip()
+    if (not profile or not profile.get("tvn_password") or not profile.get("golf_password")
+            or not re.fullmatch(r"[0-9]{1,20}", golfer_id)):
+        return None, None, None
+    return username, profile, golfer_id
+
+
+def _heatmap_fetch(date_key, course_type):
+    """One read-only search: one golfer, no guests, every region and time."""
+    username, profile, golfer_id = _heatmap_account()
+    if not username:
+        return {"success": False, "error": "Heat map account unavailable."}
+    return get_worker().call(
+        "get_available_times",
+        request_id="heatmap",
+        action="heatmap",
+        tvn_username=username,
+        tvn_password=profile["tvn_password"],
+        golf_password=profile["golf_password"],
+        date_str=date_key,
+        date_label=date_key,
+        course_type=course_type,
+        region_filter="all",
+        golfer_ids=[golfer_id],
+        num_golfers=1,
+        has_guests=False,
+        time_filter="all",
+        guest_count=0,
+    )
+
+
+def _any_recent_worker_activity(window):
+    cutoff = time.time() - window
+    with _worker_activity_lock:
+        return any(seen >= cutoff for seen in _worker_activity.values())
+
+
+def _heatmap_worker_quiet():
+    worker = _worker
+    if worker is not None and not worker.is_idle():
+        return False
+    return not _any_recent_worker_activity(_HEATMAP_GOLFER_QUIET_SECONDS)
+
+
+def _heatmap_owner_active():
+    """The heat map account's owner is using the site; a fetch would replace
+    their search and break a booking in progress."""
+    username = _heatmap_account()[0]
+    return bool(username) and _recent_worker_activity(username, _HEATMAP_OWNER_ACTIVE_SECONDS)
+
+
+def _heatmap_release_session():
+    username = _heatmap_account()[0]
+    if username:
+        get_worker().call("release_session", request_id="heatmap", action="release_session",
+                          tvn_username=username)
+
+
+_heatmap_configured_memo = {"account": None, "until": 0.0, "value": False}
+
+
+def _heatmap_configured():
+    """Whether the heat map account is usable, remembered for 60 seconds so
+    polling does not look up the heat map account on every request."""
+    now = time.monotonic()
+    memo = _heatmap_configured_memo
+    if memo["account"] == _HEATMAP_ACCOUNT and now < memo["until"]:
+        return memo["value"]
+    try:
+        value = _heatmap_account()[0] is not None
+    except Exception:
+        app.logger.exception("heatmap.account_lookup_failed")
+        value = False
+    memo.update(account=_HEATMAP_ACCOUNT, until=now + 60, value=value)
+    return value
+
+
+_heatmap_store = heatmap.HeatmapStore(_heatmap_cache_path())
+_heatmap_store.load()
+_heatmap_refresher = heatmap.HeatmapRefresher(
+    _heatmap_store,
+    fetch=_heatmap_fetch,
+    account_ready=lambda: _heatmap_account()[0] is not None,
+    worker_quiet=_heatmap_worker_quiet,
+    account_active=_heatmap_owner_active,
+    release_session=_heatmap_release_session,
+    offsets=heatmap.parse_day_offsets(os.environ.get("HEATMAP_DAY_OFFSETS")),
+    ttl_seconds=heatmap.parse_ttl(os.environ.get("HEATMAP_TTL_SECONDS")),
+    alert=_operator_alert,
+)
+
+
+def _heatmap_signed_in():
+    """Whether this device's session belongs to a profile that still exists,
+    the same test /api/session uses."""
+    return bool(session.get("auth")) and _get_session_user() is not None
+
+
 # ── Routes ────────────────────────────────────────────────────────────────────
+@app.route("/heatmap")
+def heatmap_page():
+    """Open-tee-time heat map. Signed-out visitors go to the sign-in page."""
+    if not _heatmap_signed_in():
+        return redirect("/")
+    return send_from_directory("templates", "heatmap.html")
+
+
+@app.route("/heatmap/map")
+def heatmap_map_page():
+    """MOCKUP: the heat map on a real map. Same data and sign-in as /heatmap."""
+    if not _heatmap_signed_in():
+        return redirect("/")
+    return send_from_directory(os.path.join("static", "heatmap-map-mockup"), "index.html")
+
+
+@app.route("/api/heatmap", methods=["GET"])
+def heatmap_summary():
+    """The cached open-time summary. Never waits for the Villages site; a stale
+    cache starts one background refresh and is served as it is."""
+    if not _heatmap_signed_in():
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    now = datetime.now(timezone.utc)
+    configured = _heatmap_configured()
+    if configured and _HEATMAP_REFRESH_ENABLED:
+        _heatmap_refresher.maybe_start()
+    summary = heatmap.build_summary(
+        _heatmap_store.snapshot(), heatmap.window_dates(now, _heatmap_refresher.offsets), now,
+    )
+    summary.update(success=True, configured=configured, refresh=_heatmap_refresher.public_status())
+    return jsonify(summary)
+
+
+@app.route("/api/heatmap/cell", methods=["GET"])
+def heatmap_cell():
+    """Courses with a time that fits the group in one day and time block."""
+    if not _heatmap_signed_in():
+        return jsonify({"success": False, "error": "Not authenticated"}), 401
+    key = (request.args.get("date") or "").strip()
+    block = (request.args.get("block") or "").strip()
+    party = (request.args.get("party") or "").strip()
+    if not _HEATMAP_DATE_RE.fullmatch(key) or block not in heatmap.BLOCK_KEYS or party not in {"1", "2", "3", "4"}:
+        return jsonify({"success": False, "error": "Choose a day, a time, and a group size on the heat map."}), 400
+    now = datetime.now(timezone.utc)
+    days = {heatmap.date_key(d): d for d in heatmap.window_dates(now, _heatmap_refresher.offsets)}
+    if key not in days:
+        return jsonify({"success": False, "error": "That day is no longer shown. Reload the page."}), 404
+    detail = heatmap.cell_detail(_heatmap_store.snapshot(), days[key], block, int(party), now)
+    detail.update(success=True, date=key, block=block, party=int(party))
+    return jsonify(detail)
+
+
+
 @app.route("/api/courses", methods=["GET"])
 def course_catalog():
     request_id = _request_id()
@@ -1399,6 +1588,7 @@ def get_session():
             "display_name": user.get("display_name", username),
             "primary": user.get("primary"),
             "buddies": user.get("buddies", []),
+            "heatmap": _heatmap_configured(),
             "email": _user_email(user),
         })
     session.clear()
@@ -1437,6 +1627,7 @@ def login_user():
             "display_name": user.get("display_name", username),
             "primary": user.get("primary"),
             "buddies": user.get("buddies", []),
+            "heatmap": _heatmap_configured(),
             "email": _user_email(user),
         })
 
@@ -1525,6 +1716,7 @@ def register_user():
         "display_name": display_name,
         "primary": primary,
         "buddies": buddies,
+        "heatmap": _heatmap_configured(),
         "email": user_data.get("email", ""),
     })
 

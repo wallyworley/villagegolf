@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14532d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fairways">
+<meta name="description" content="Open Villages tee times for the next three days, by time of day, across every course.">
+<title>Open tee times</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/css/heatmap.css">
+<script src="/static/js/heatmap.js" defer></script>
+</head>
+<body>
+<header class="band">
+  <div class="band-inner">
+    <div class="mark" aria-hidden="true">VF</div>
+    <h1>Open tee times</h1>
+    <a class="band-link" href="/">Book a time</a>
+  </div>
+</header>
+<nav class="view-switch" aria-label="Choose a view">
+  <a href="/heatmap" aria-current="page">Grid</a>
+  <a href="/heatmap/map" id="to-map">Map</a>
+</nav>
+<main>
+  <p class="lead">Where you can still get a tee time over the next three days, across every Executive and Championship course.</p>
+
+  <section class="party" aria-labelledby="party-label">
+    <p id="party-label" class="party-label">Golfers in your group</p>
+    <div class="party-buttons" role="group" aria-labelledby="party-label">
+      <button type="button" data-party="1" aria-pressed="false">1</button>
+      <button type="button" data-party="2" aria-pressed="true">2</button>
+      <button type="button" data-party="3" aria-pressed="false">3</button>
+      <button type="button" data-party="4" aria-pressed="false">4</button>
+    </div>
+  </section>
+
+  <section id="next-card" class="next-card" aria-live="polite">
+    <p class="next-kicker">Next green window</p>
+    <p class="next-title">Loading open times</p>
+  </section>
+
+  <p id="status" class="status" aria-live="polite"></p>
+
+  <section id="grid-section" aria-labelledby="grid-heading">
+    <h2 id="grid-heading" class="visually-hidden">Open times by day and time of day</h2>
+    <table class="heat" id="heat">
+      <thead><tr id="heat-head"><th scope="col" class="corner">Time</th></tr></thead>
+      <tbody id="heat-body"></tbody>
+    </table>
+    <ul class="legend" aria-label="Color key">
+      <li><span class="swatch green" aria-hidden="true"></span>Green: 15 or more courses have room</li>
+      <li><span class="swatch yellow" aria-hidden="true"></span>Yellow: 1 to 14 courses have room</li>
+      <li><span class="swatch red" aria-hidden="true"></span>Red: nothing fits your group</li>
+      <li><span class="swatch unknown" aria-hidden="true"></span>Gray: not loaded yet</li>
+    </ul>
+    <p class="fine">Counts come from the Villages tee sheet at the time shown and change as golfers book. Tap a box to see the courses and exact times.</p>
+  </section>
+</main>
+
+<dialog id="detail" class="detail" aria-labelledby="detail-title">
+  <form method="dialog" class="detail-close-form"><button type="submit" class="detail-close" aria-label="Close">&times;</button></form>
+  <p class="detail-kicker" id="detail-kicker"></p>
+  <h2 id="detail-title"></h2>
+  <p class="detail-sub" id="detail-sub"></p>
+  <ol class="course-list" id="detail-list"></ol>
+  <div class="detail-foot">
+    <p>Times go quickly. When you search on the booking page, you see exactly what's open right now.</p>
+    <a class="map-link" id="detail-map" href="/heatmap/map">See these courses on the map</a>
+    <a class="book-link" href="/">Book a time</a>
+  </div>
+</dialog>
+</body>
+</html>

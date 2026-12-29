@@ -24,3 +24,7 @@ __pycache__/
 
 # Salesforce CLI cache (not part of this app)
 .sf/
+
+# Heat map cache (regenerated from the Villages site)
+heatmap_cache.json
+heatmap_cache.json.tmp

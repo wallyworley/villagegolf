@@ -30,6 +30,7 @@ Core modules:
 - **`preferences.py`**, **`user_store.py`** — Validated account preferences, favorites, home pin, and presets inside the encrypted profile. Use transactional `update_user` for partial edits.
 - **`request_watches.py`**, **`email_notifications.py`** — Persistent request checks and retried result notifications. Never infer a lottery assignment from date alone.
 - **`push_notifications.py`**, **`static/js/notify.js`**: Phone push notifications (booking and a reminder about 12 hours before the tee time, or 8 PM Eastern the evening before when that lands overnight). Subscriptions live in the encrypted profile as `push_subscriptions`; delivery uses the `notification_outbox` kinds `push_booking` and `push_reminder`. Only `success: true` bookings notify, and a reminder is verified against the booker's reservations before it sends. A booking delivers its own rows through `_send_outbox_rows`; a dedicated 60-second thread (`_send_push_outbox`) owns reminders, and the 900-second loop never touches push rows. Reminders never deliver between 9 PM and 7 AM Eastern. Push endpoints are validated by two URL parsers and sent with redirects disabled. Set `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, and `VAPID_SUBJECT` (see `DEPLOY.md`).
+- **`heatmap.py`**, **`templates/heatmap.html`**, **`static/js/heatmap.js`**, **`static/css/heatmap.css`**: Open-tee-time heat map at `/heatmap` for signed-in golfers only: signed-out page loads redirect to `/`, and both APIs return 401. The booking page links to it only when `HEATMAP_ACCOUNT` is usable. `scripts/heatmap_demo_server.py` edits these pages for a sample-data demo, so keep its `EDITS` in step with the page text. One registered account (`HEATMAP_ACCOUNT`) runs the read-only one-golfer search for each of the next three days and both course types on the shared worker, only when the worker is idle, no golfer used a worker route in the last 5 minutes, and it is not 6:30 to 7:30 AM Eastern. A fetch with no readable rows is a failure, never an empty day. Results are cached in memory and in `heatmap_cache.json` (availability only) with their fetch times; page opens never wait for the Villages site. Colors count distinct courses with a slot whose spots left are at least the group size: 15 or more green, 1 to 14 yellow, 0 red only when both course types loaded. `GREEN_MIN_COURSES` in `heatmap.py` sets the green line; the color key in `templates/heatmap.html` and the no-green message in `static/js/heatmap.js` repeat it, and a test checks they match. A credential denial pauses refreshes for 6 hours, saved in the cache file so a restart cannot retry the login.
 - **`tests/`** — Deterministic tests with synthetic data and mocked upstream calls. Run `python -m unittest discover -s tests -v`. Never run live diagnostics as automated tests.
 
 ## User Flow
@@ -86,6 +87,7 @@ The automation navigates these pages in order:
 - `GET/POST /api/preferences` — Account favorites, home, presets, and travel preferences
 - `POST /api/course-route` — Golf cart route preview from an explicit origin to a catalog course
 - Requests APIs: `/api/request-courses`, `/api/submit-request`, `/api/my-requests`, `/api/delete-request`
+- Heat map (session required): `GET /heatmap`, `GET /api/heatmap` (cached summary for group sizes 1 to 4), `GET /api/heatmap/cell?date=YYYYMMDD&block=<key>&party=1..4`
 
 ## Environment Variables
 
@@ -96,3 +98,4 @@ Defined in `.env` (gitignored). See `.env.example` for the full list. Key vars:
 - `USER_DB_PATH` — SQLite database path (default `users.db`; mount `/data` for Docker)
 - `USER_DB_ENCRYPTION_KEY` — Stable Fernet key; preserve this across deploys and backups
 - `DISABLE_REQUEST_WATCHER=1` — Required for isolated tests/previews that must not contact Villages or send notifications
+- `HEATMAP_ACCOUNT`: TVN username of a registered profile that runs heat map searches; unset, or `DISABLE_REQUEST_WATCHER=1`, turns refreshes off. Optional: `HEATMAP_TTL_SECONDS` (default 1800), `HEATMAP_DAY_OFFSETS` (default `1,2,3`), `HEATMAP_CACHE_PATH`
