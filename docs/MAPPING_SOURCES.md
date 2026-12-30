@@ -13,6 +13,12 @@ coordinates identify the official course page’s mapped address and are marked
 `location_accuracy: "address"`; they are not asserted to be a starter desk or
 cart entrance.
 
+The Lakes and Timberland are entered by hand because their course pages publish
+an address, 735 Lolley Court, but no coordinates. Both use the OpenStreetMap
+point for Timberland at the end of Lolley Court (node 14435080800, checked
+December 30, 2026; © OpenStreetMap contributors). The two courses are next to
+each other. Their `holes` and `par` come from their course pages.
+
 `region` is a display grouping derived consistently from the published
 latitude: North is approximately 28.91°N and above, Central is approximately
 28.82°N through 28.91°N, and South is below approximately 28.82°N. These broad

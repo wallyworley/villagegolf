@@ -1,9 +1,8 @@
-/* MOCKUP for review: the heat map on a real map. Not linked from the app.
+/* MOCKUP for review: the heat map on a real map, linked from /heatmap.
    Reads the signed-in /api/heatmap summary and /api/heatmap/cell for the chosen
    day, time block, and group size, then places each course on The Villages'
-   public map using courses.json (a copy of the course catalog's locations).
-   A production version would add locations on the server instead. All
-   upstream text is set with textContent. */
+   public map using the app's course catalog from /api/courses. All upstream
+   text is set with textContent. */
 (() => {
   'use strict';
 
@@ -12,6 +11,8 @@
   const TILE_URL = 'https://arc7.thevillages.com/arcgis/rest/services/PUBLICMAP26/MapServer/tile/{z}/{y}/{x}';
   const AREA_ZOOM_MAX = 2.5;   // at or below this zoom, show area bubbles
   const LABEL_ZOOM = 4;        // at or above this zoom, show course names
+  const SAME_SPOT_DEGREES = 0.0006;  // about 60 meters: courses that share a starter building
+  const SAME_SPOT_GAP = 34;    // pixels between the pins of courses that share a spot
   const COURSE_GREEN_MIN_TIMES = 3;
   const AREA_GREEN_SHARE = 0.5;
   const SHORT_BLOCK = {
@@ -40,9 +41,12 @@
       .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
   }
 
+  // The tee sheet has two lists: Championship, and Executive with Pitch & Putt.
+  const sheetType = (course) => (course.course_type === 'Championship' ? 'Championship' : 'Executive');
+
   function matchCourse(name, type) {
     const n = norm(name);
-    const pool = state.courses.filter((c) => c.course_type === type);
+    const pool = state.courses.filter((c) => sheetType(c) === type);
     const exact = pool.filter((c) => norm(c.name) === n || c.aliases.some((a) => norm(a) === n));
     if (exact.length === 1) return exact[0];
     if (n.length < 4) return null;
@@ -78,7 +82,7 @@
       tileSize: 256, minZoom: 0, maxZoom: 10, noWrap: true, keepBuffer: 4,
       bounds: [[28.445, -82.326], [29.185, -81.625]], attribution: 'Map: The Villages',
     }).addTo(map);
-    map.fitBounds(L.latLngBounds(state.courses.map((c) => [c.lat, c.lon])), { padding: [16, 16] });
+    map.fitBounds(L.latLngBounds(state.courses.map((c) => [c.latitude, c.longitude])), { padding: [16, 16] });
     map.on('zoomend', draw);
     state.map = map;
   }
@@ -107,7 +111,7 @@
     });
     const courses = state.courses.map((course) => {
       const entry = byId.get(course.id) || { course, times: [] };
-      const loaded = cell.has_data && !missing.has(course.course_type);
+      const loaded = cell.has_data && !missing.has(sheetType(course));
       return { ...entry, fits: entry.times.length, status: courseStatus(entry.times.length, loaded, past) };
     });
     return { courses, unmatched };
@@ -131,10 +135,23 @@
         else if (withRoom > 0) status = 'yellow';
         else status = loaded.length === list.length ? 'red' : 'unknown';
       }
-      const lat = list.reduce((s, e) => s + e.course.lat, 0) / list.length;
-      const lon = list.reduce((s, e) => s + e.course.lon, 0) / list.length;
+      const lat = list.reduce((s, e) => s + e.course.latitude, 0) / list.length;
+      const lon = list.reduce((s, e) => s + e.course.longitude, 0) / list.length;
       return { name, list, withRoom, status, lat, lon };
     });
+  }
+
+  // Courses that share a starter building sit side by side, never stacked.
+  function pinOffsets(courses) {
+    const spots = [];
+    courses.forEach(({ course }) => {
+      const spot = spots.find((s) => Math.abs(s[0].latitude - course.latitude) < SAME_SPOT_DEGREES
+        && Math.abs(s[0].longitude - course.longitude) < SAME_SPOT_DEGREES);
+      if (spot) spot.push(course); else spots.push([course]);
+    });
+    const offsets = new Map();
+    spots.forEach((spot) => spot.forEach((course, i) => offsets.set(course.id, (i - (spot.length - 1) / 2) * SAME_SPOT_GAP)));
+    return offsets;
   }
 
   function draw() {
@@ -148,7 +165,7 @@
         const box = el('div', `area ${area.status}`);
         const count = el('span', 'area-count');
         count.appendChild(el('b', null, String(area.withRoom)));
-        count.appendChild(document.createTextNode(` of ${area.list.length}`));
+        count.appendChild(document.createTextNode(` of ${area.list.length} courses`));
         box.appendChild(count);
         box.appendChild(el('span', 'area-name', area.name));
         const marker = L.marker([area.lat, area.lon], {
@@ -158,30 +175,36 @@
         marker.on('click', () => {
           // An area's courses can span more than one screen, so always zoom
           // past the bubble level even when the whole area no longer fits.
-          const bounds = L.latLngBounds(area.list.map((e) => [e.course.lat, e.course.lon]));
+          const bounds = L.latLngBounds(area.list.map((e) => [e.course.latitude, e.course.longitude]));
           const fit = state.map.getBoundsZoom(bounds, false, L.point(40, 40));
           state.map.setView(bounds.getCenter(), Math.min(5, Math.max(fit, AREA_ZOOM_MAX + 0.5)));
         });
         group.addLayer(marker);
       });
+      $('map-key').textContent = 'Courses with room in each area';
       $('map-hint').textContent = 'Tap an area or zoom in to see each course.';
     } else {
       // Gray pins first so colored pins sit on top where they overlap.
+      const offsets = pinOffsets(courses);
       const order = { unknown: 0, past: 0, red: 1, yellow: 2, green: 3 };
       courses.slice().sort((a, b) => order[a.status] - order[b.status]).forEach((entry) => {
-        const pin = el('div', `pin ${entry.status} ${entry.course.course_type.toLowerCase()}`, entry.fits ? String(entry.fits) : '');
-        if (zoom >= LABEL_ZOOM) pin.appendChild(el('span', 'pin-label', entry.course.name));
-        const marker = L.marker([entry.course.lat, entry.course.lon], {
-          icon: L.divIcon({ className: 'pin-icon', html: pin, iconSize: [0, 0], iconAnchor: [0, 0] }),
+        const pin = el('div', `pin ${entry.status} ${sheetType(entry.course).toLowerCase()}`, entry.fits ? String(entry.fits) : '');
+        const shift = offsets.get(entry.course.id);
+        if (zoom >= LABEL_ZOOM) {
+          const label = entry.fits ? `${entry.course.name}: ${plural(entry.fits, 'time', 'times')}` : entry.course.name;
+          pin.appendChild(el('span', `pin-label${shift < 0 ? ' left' : ''}`, label));
+        }
+        const marker = L.marker([entry.course.latitude, entry.course.longitude], {
+          icon: L.divIcon({ className: 'pin-icon', html: pin, iconSize: [0, 0], iconAnchor: [-shift, 0] }),
           title: `${entry.course.name} (${entry.course.course_type}): ${plural(entry.fits, 'time fits', 'times fit')}`,
           keyboard: true, riseOnHover: true,
         });
         marker.on('click', () => openCourse(entry));
         group.addLayer(marker);
       });
-      $('map-hint').textContent = zoom >= LABEL_ZOOM
-        ? 'Round pins are Executive courses, square pins are Championship. The number is how many times fit.'
-        : 'Zoom in more to see course names. Round pins are Executive, square pins are Championship.';
+      $('map-key').textContent = 'Open tee times at each course';
+      $('map-hint').textContent = (zoom >= LABEL_ZOOM ? '' : 'Zoom in more to see course names. ')
+        + 'Round pins are Executive and Pitch & Putt courses, square pins are Championship.';
     }
     if (state.me) group.addLayer(state.me);
     group.addTo(state.map);
@@ -195,6 +218,10 @@
     ul.replaceChildren();
     list.forEach((g) => ul.appendChild(el('li', null, `${g.name} (${g.course_type}): ${plural(g.times.length, 'time', 'times')}`)));
     box.hidden = !list.length;
+    const total = state.current ? (state.current.courses || []).length : 0;
+    $('map-total').textContent = list.length
+      ? `${total - list.length} of the ${plural(total, 'course', 'courses')} with room are on the map. Not on the map: ${list.map((g) => g.name).join(', ')}.`
+      : '';
   }
 
   function openCourse(entry) {
@@ -339,11 +366,11 @@
       if (response.status === 401) { location.replace('/'); return; }
       const [summary, courses] = await Promise.all([
         response.json(),
-        fetch('/static/heatmap-map-mockup/courses.json').then((r) => r.json()),
+        fetch('/api/courses', { cache: 'no-store' }).then((r) => r.json()),
       ]);
-      if (!summary.success) throw new Error('bad summary');
+      if (!summary.success || !courses.success) throw new Error('bad summary');
       state.summary = summary;
-      state.courses = courses;
+      state.courses = courses.courses;
     } catch (e) {
       $('caption').textContent = "Couldn't load open times. Reload the page.";
       return;

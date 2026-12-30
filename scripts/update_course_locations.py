@@ -13,13 +13,16 @@ matching catalog row are reported to stderr as unmatched and are not
 written; pass --add-new to append them instead (each arrives with no band,
 which must be assigned by hand before shipping).
 
-The Palms and The Lakes are already carried as aliases on the
-hacienda-hills-championship row (they are nines of Hacienda Hills), and the
-feed separately lists two unopened courses under those same titles. Until
-those courses open, a page titled "The Palms" or "The Lakes" is treated as
-the existing Hacienda Hills alias and never added. When they do open, an
-operator has to resolve that name clash by hand (move or drop the alias,
-then add the new course) rather than expect --add-new to do it.
+Hacienda Hills is one 27-hole Championship course. The tee sheet labels its
+nines "Hacienda Hills, - Lakes" and so on, so its aliases always include the
+course name. A bare "The Lakes" is a separate Executive course south of the
+turnpike (open by December 2026). Never use a bare nine name such as "The
+Palms" as an alias: a new course with that title would be shown as Hacienda
+Hills, in the wrong area.
+
+A row whose location_source is not the feed (The Lakes and Timberland, whose
+pages publish no coordinates) is kept as it is, with a warning, while the feed
+has no located page for it.
 """
 
 from __future__ import annotations
@@ -95,7 +98,14 @@ def refresh(existing: list[dict], pages: list[dict]) -> list[dict]:
     result = []
     for old in existing:
         name = old["name"]
-        page = choose_page(name, pages, existing_names)
+        try:
+            page = choose_page(name, pages, existing_names)
+        except KeyError:
+            if old.get("location_source") == SOURCE_DESCRIPTION:
+                raise
+            print(f"warning: {name}: no located page in the feed, keeping the row", file=sys.stderr)
+            result.append(dict(old))
+            continue
         acf = page["acf"]
         slug = str(page["slug"])
         old_id = old.get("id")
@@ -198,9 +208,8 @@ def discover_new(existing: list[dict], pages: list[dict]) -> list[dict]:
     carries ACF latitude and longitude. page_is_known() then filters out
     anything already covered: a name match is skipped silently (refresh()
     owns updating that row); an alias or id match is reported to stderr and
-    skipped, since it usually means an unopened nine of an existing course
-    rather than a genuinely new one (see the module docstring about
-    Hacienda Hills). A candidate with no finite coordinates is reported to
+    skipped, since it usually means a nine of an existing course rather than
+    a genuinely new one (see the module docstring about Hacienda Hills). A candidate with no finite coordinates is reported to
     stderr and not returned, since the catalog requires a usable location.
     """
     candidates = []

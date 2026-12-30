@@ -38,13 +38,16 @@
 
   <section aria-labelledby="picker-label">
     <p id="picker-label" class="party-label">Pick a day and time</p>
+    <p class="fine picker-note">Each number is how many courses have room.</p>
     <div id="picker" class="picker" role="grid" aria-labelledby="picker-label"></div>
   </section>
 
   <p id="caption" class="caption" aria-live="polite">Loading open times</p>
+  <p id="map-total" class="fine map-total" aria-live="polite"></p>
 
   <div class="map-wrap">
     <div id="map" class="map" role="region" aria-label="Map of courses with open tee times"></div>
+    <p id="map-key" class="map-key" aria-live="polite"></p>
     <button type="button" id="locate" class="map-locate">Show where I am</button>
   </div>
   <p id="map-hint" class="fine map-hint"></p>

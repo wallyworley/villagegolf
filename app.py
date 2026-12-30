@@ -1176,7 +1176,7 @@ def _heatmap_fetch(date_key, course_type):
     username, profile, golfer_id = _heatmap_account()
     if not username:
         return {"success": False, "error": "Heat map account unavailable."}
-    return get_worker().call(
+    result = get_worker().call(
         "get_available_times",
         request_id="heatmap",
         action="heatmap",
@@ -1193,6 +1193,10 @@ def _heatmap_fetch(date_key, course_type):
         time_filter="all",
         guest_count=0,
     )
+    misfiled = heatmap.misfiled_courses(result.get("times") if isinstance(result, dict) else None, course_type)
+    if misfiled:
+        app.logger.warning("heatmap.misfiled_courses sheet=%s courses=%s", course_type, misfiled)
+    return result
 
 
 def _any_recent_worker_activity(window):

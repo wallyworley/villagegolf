@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 from cryptography.fernet import Fernet
 
 import heatmap
+from course_metadata import lookup_course_metadata
 from golf_service import _GOLF_PIN_DENIED_ERROR, _TVN_DENIED_ERROR
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +108,51 @@ class ParsingTests(unittest.TestCase):
         self.assertTrue(heatmap.is_denial(_GOLF_PIN_DENIED_ERROR))
         self.assertFalse(heatmap.is_denial("The Villages golf site took too long to respond. Please try again."))
         self.assertFalse(heatmap.is_denial(None))
+
+
+# Course labels on the live tee sheets on December 30, 2026.
+EXECUTIVE_LABELS = (
+    "Amberwood", "Bacall", "Beautyberry", "Bellaire", "Belmont", "Bogart", "Bonita Pass", "Briarwood",
+    "Churchill Greens", "El Santiago", "Escambia", "Gray Fox", "Heron", "Honeysuckle", "Laurel Oak",
+    "Live Oak P&P", "Loblolly", "Longleaf", "Lowlands", "Marshview P&P", "Oakleigh", "Okeechobee", "Pelican",
+    "Pimlico", "Red Fox", "Richmond P&P", "Sandhill", "Sarasota", "Silver Lake", "Southern Star", "Tarpon Boil",
+    "The Lakes", "Timberland", "Truman", "Walnut Grove", "Yankee Clipper",
+)
+CHAMPIONSHIP_LABELS = (
+    "Belle Glade, - Tequesta", "Cane Garden, - Allamanda", "Cane Garden, - Hibiscus", "Cane Garden, - Jacaranda",
+    "Glenview, - Fox Run", "Glenview, - Stirrup Cup", "Hacienda Hills, - Lakes", "Hacienda Hills, - Oaks",
+    "Hacienda Hills, - Palms", "Havana, - Hemingway", "Havana, - Kenya", "Havana, - Kilimanjaro",
+    "Mallory Hill, - Amelia", "Mallory Hill, - Caroline", "Mallory Hill, - Virginia", "Nancy Lopez, - Erinn Glenn",
+    "Nancy Lopez, - Torri Pines", "Orange Blossom Hills, - Front Nine", "Palmer Legends, - Cherry Hill",
+    "Palmer Legends, - Laurel Valley", "Palmer Legends, - Riley Grove", "Shallow Creek", "Southern Oaks",
+    "Tierra Del Sol, - Front Nine", "Woodlands",
+)
+
+
+class CourseNameTests(unittest.TestCase):
+    @staticmethod
+    def rows(labels):
+        return [{"course": label, "course_type": lookup_course_metadata(label)[1].get("course_type")}
+                for label in labels]
+
+    def test_every_live_label_matches_a_course_on_its_own_sheet(self):
+        self.assertEqual(heatmap.misfiled_courses(self.rows(EXECUTIVE_LABELS), "Executive"), [])
+        self.assertEqual(heatmap.misfiled_courses(self.rows(CHAMPIONSHIP_LABELS), "Championship"), [])
+        names = [lookup_course_metadata(label)[0] for label in EXECUTIVE_LABELS]
+        self.assertEqual(len(set(names)), len(EXECUTIVE_LABELS))
+
+    def test_the_lakes_is_its_own_course_and_not_hacienda_hills(self):
+        name, metadata = lookup_course_metadata("The Lakes")
+        self.assertEqual((name, metadata["band"]), ("The Lakes", "South of the Turnpike"))
+        self.assertEqual(lookup_course_metadata("Hacienda Hills, - Lakes")[0], "Hacienda Hills")
+        self.assertIsNone(lookup_course_metadata("The Palms")[0])
+        self.assertEqual(lookup_course_metadata("Timberland")[1]["band"], "South of the Turnpike")
+
+    def test_misfiled_courses_are_named(self):
+        rows = [{"course": "Brand New", "course_type": None}, {"course": "Bonifay", "course_type": "Championship"},
+                {"course": "Heron", "course_type": "Executive"}, {"course": "Richmond P&P", "course_type": "Pitch & Putt"}]
+        self.assertEqual(heatmap.misfiled_courses(rows, "Executive"), ["Bonifay", "Brand New"])
+        self.assertEqual(heatmap.misfiled_courses(None, "Executive"), [])
 
 
 class SummaryTests(unittest.TestCase):
@@ -236,8 +282,8 @@ class SummaryTests(unittest.TestCase):
 
     def test_executive_and_championship_courses_with_one_name_are_two_courses(self):
         fetches = {
-            (DAYS[0], "Executive"): entry(DAYS[0], "Executive", [slot("Hacienda Hills", "07:10", 4)]),
-            (DAYS[0], "Championship"): entry(DAYS[0], "Championship", [slot("Hacienda Hills", "07:20", 4)]),
+            (DAYS[0], "Executive"): entry(DAYS[0], "Executive", [slot("Alpha", "07:10", 4)]),
+            (DAYS[0], "Championship"): entry(DAYS[0], "Championship", [slot("Alpha", "07:20", 4)]),
         }
         cell = status(heatmap.build_summary(fetches, self.dates, NOW), 0, "early-morning", 1)
         self.assertEqual(cell["courses"], 2)
@@ -705,6 +751,7 @@ class HeatmapRouteTests(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             demo = importlib.import_module("heatmap_demo_server")
         client = demo.app.test_client()
+        self.assertTrue(client.get("/api/courses").get_json()["success"])
         for page in ("/heatmap", "/heatmap/map"):
             response = client.get(page)
             self.assertEqual(response.status_code, 200, page)
@@ -808,6 +855,14 @@ class HeatmapRouteTests(unittest.TestCase):
         self.assertEqual((kwargs["num_golfers"], kwargs["has_guests"], kwargs["guest_count"]), (1, False, 0))
         self.assertEqual((kwargs["region_filter"], kwargs["time_filter"]), ("all", "all"))
         self.assertEqual(kwargs["date_str"], self.days[0])
+
+    def test_fetch_warns_about_a_course_the_catalog_does_not_know(self):
+        worker = Mock()
+        worker.call.return_value = {"success": True, "times": [{"course": "Brand New", "course_type": None}]}
+        with patch.object(self.api, "get_worker", return_value=worker), \
+                self.assertLogs(self.api.app.logger, "WARNING") as logs:
+            self.api._heatmap_fetch(self.days[0], "Executive")
+        self.assertIn("Brand New", logs.output[0])
 
     def test_worker_quiet_waits_for_golfers(self):
         with patch.dict(self.api._worker_activity, {"someone": time.time()}, clear=True):

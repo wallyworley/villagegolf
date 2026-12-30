@@ -47,8 +47,8 @@ class MappingServiceTests(unittest.TestCase):
 
     def test_catalog_has_stable_ids_and_published_locations(self):
         courses = mapping_service.get_courses()
-        self.assertEqual(len(courses), 64)
-        self.assertEqual(len({course["id"] for course in courses}), 64)
+        self.assertEqual(len(courses), 66)
+        self.assertEqual(len({course["id"] for course in courses}), 66)
         self.assertGreaterEqual(
             {course["course_type"] for course in courses}, {"Championship", "Executive", "Pitch & Putt"}
         )
@@ -225,7 +225,7 @@ class MappingServiceTests(unittest.TestCase):
         self.assertEqual(counts["North of 466"], 14)
         self.assertEqual(counts["Between the 6s"], 24)
         self.assertEqual(counts["South of 466A"], 11)
-        self.assertEqual(counts["South of the Turnpike"], 15)
+        self.assertEqual(counts["South of the Turnpike"], 17)
 
     def test_fit_map_bounds_contains_input_and_matches_aspect(self):
         for width, height in ((800, 600), (1000, 700)):
@@ -389,7 +389,7 @@ class MappingServiceTests(unittest.TestCase):
                 self.assertIsNone(error, f"{course['name']} from {lat},{lon}: {error}")
                 self.assertIsNotNone(clean)
                 checked += 1
-        self.assertEqual(checked, 4 * 64)
+        self.assertEqual(checked, 4 * 66)
 
 if __name__ == "__main__":
     unittest.main()

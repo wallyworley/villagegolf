@@ -2,7 +2,7 @@
 """Public sample-data demo of the open-tee-time heat map (grid and map views).
 
 Serves only the two heat map pages, the static files they use, and the two
-heat map APIs (all of which need a sign-in in the real app), filled with made-up open times that change every 30
+heat map APIs and the course list (all of which need a sign-in in the real app), filled with made-up open times that change every 30
 minutes. It never contacts the Villages booking site, has no sign-in or
 booking pages, and saves nothing. Visitors' browsers load the map images from
 The Villages' public map server, the same as the app's Courses tab.
@@ -62,10 +62,11 @@ _lock = threading.Lock()
 def _catalog():
     with open(ROOT / "data" / "course_locations.json", encoding="utf-8") as handle:
         courses = json.load(handle)
-    return [(c["name"], c["course_type"]) for c in courses if c["course_type"] in heatmap.COURSE_TYPES]
+    return courses
 
 
-_COURSES = _catalog()
+_CATALOG = _catalog()
+_COURSES = [(c["name"], c["course_type"]) for c in _CATALOG if c["course_type"] in heatmap.COURSE_TYPES]
 # Courses with any open time per block start hour, before day-to-day jitter.
 # Mid-morning is the scarce block, as on the live tee sheet in November 2026.
 _SHAPE = {7: 38, 9: 12, 11: 24, 13: 34, 15: 44}
@@ -148,6 +149,11 @@ def summary():
     data.update(success=True, configured=True, sample=True,
                 refresh={"running": False, "done": 0, "total": 0, "note": None})
     return jsonify(data)
+
+
+@app.route("/api/courses")
+def courses():
+    return jsonify({"success": True, "courses": _CATALOG})
 
 
 @app.route("/api/heatmap/cell")

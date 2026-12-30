@@ -169,6 +169,14 @@ class UpdateCourseLocationsTests(unittest.TestCase):
             output,
         )
 
+    def test_refresh_keeps_a_hand_located_row_the_feed_cannot_locate(self):
+        by_hand = dict(self.existing_row, location_source="OpenStreetMap node 1")
+        with contextlib.redirect_stderr(io.StringIO()) as buf:
+            self.assertEqual(ucl.refresh([by_hand], []), [by_hand])
+        self.assertIn("keeping the row", buf.getvalue())
+        with self.assertRaises(KeyError):
+            ucl.refresh([self.existing_row], [])
+
     def test_add_new_refuses_duplicate_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             catalog_path = Path(tmp) / "course_locations.json"

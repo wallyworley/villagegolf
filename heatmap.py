@@ -137,6 +137,19 @@ def ingest_rows(rows):
     return slots, skipped
 
 
+def misfiled_courses(rows, course_type):
+    """Sorted tee sheet labels whose catalog match cannot be on this sheet: no
+    match, or a Championship course on the Executive sheet or the reverse. The
+    Executive sheet includes the Pitch & Putt courses. A label here means a new
+    course is missing from data/course_locations.json, or an alias claims it."""
+    championship = course_type == "Championship"
+    return sorted({
+        str(row.get("course") or "")[:MAX_NAME_LENGTH]
+        for row in rows if isinstance(row, dict)
+        if not row.get("course_type") or (row["course_type"] == "Championship") != championship
+    } - {""}) if isinstance(rows, list) else []
+
+
 def accept_fetch(result):
     """(slots, skipped) for a usable get_available_times result, else None.
 
