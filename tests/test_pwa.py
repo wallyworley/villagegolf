@@ -154,6 +154,18 @@ def visible_text(markup):
     return html.unescape(re.sub(r"<[^>]+>", " ", markup))
 
 
+def jpeg_size(path):
+    """(width, height) from a JPEG file's frame header."""
+    data = path.read_bytes()
+    at = 2
+    while at < len(data):
+        marker, length = data[at + 1], int.from_bytes(data[at + 2:at + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")
+        at += 2 + length
+    raise ValueError(f"no frame header in {path}")
+
+
 class _Images(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -665,6 +677,9 @@ console.log('ok');
                 self.assertTrue((image.get("alt") or "").strip(), f"{src} needs alt text")
                 self.assertTrue((image.get("width") or "").strip(), f"{src} needs width")
                 self.assertTrue((image.get("height") or "").strip(), f"{src} needs height")
+                if path.suffix == ".jpg":  # a wrong size stretches the picture
+                    listed = (int(image["width"]), int(image["height"]))
+                    self.assertEqual(jpeg_size(path), listed, f"{src}: listed size differs from the file")
                 total += 1
         self.assertGreaterEqual(total, 8)
 

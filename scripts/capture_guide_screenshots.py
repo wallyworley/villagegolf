@@ -112,6 +112,35 @@ def shot_through(page, name, selector):
     print("wrote", name, f"{page.viewport_size['width'] * 2}x{height * 2}")
 
 
+def shot_whole(page, name, measure, first=None, last=None):
+    """Capture a screen on a window tall enough to hold all of it, so the bottom
+    menu sits after the content instead of covering it. ``measure`` is a script
+    returning the height needed. ``first`` and ``last`` limit the picture to the
+    cards between those two elements."""
+    if WANTED and name not in WANTED:
+        return
+    normal = page.viewport_size
+    # A map sized to the window would grow with it, so hold it at its normal height.
+    page.evaluate("""() => document.querySelectorAll('.course-map').forEach(m => {
+        if (m.offsetHeight) m.style.cssText += `;height:${m.offsetHeight}px;min-height:0;max-height:none;aspect-ratio:auto`; })""")
+    height = round(page.evaluate(measure))
+    page.set_viewport_size({"width": normal["width"], "height": height})
+    page.evaluate("window.scrollTo(0,0)")
+    page.wait_for_timeout(1200)  # maps redraw for the new size
+    page.wait_for_function("() => [...document.querySelectorAll('.leaflet-tile')]"
+                           ".every(i => i.complete && i.naturalWidth > 0)", timeout=20000)
+    start = round(page.locator(first).evaluate("e => e.getBoundingClientRect().top")) - 10 if first else 0
+    end = round(page.locator(last).evaluate("e => e.getBoundingClientRect().bottom")) + 10 if last else height
+    page.screenshot(path=str(OUT / name), type="jpeg", quality=80,
+                    clip={"x": 0, "y": start, "width": normal["width"], "height": end - start})
+    print("wrote", name, f"{normal['width'] * 2}x{(end - start) * 2}")
+    page.set_viewport_size(normal)
+    page.wait_for_timeout(300)
+
+
+PAGE_HEIGHT = "document.documentElement.scrollHeight"
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     scratch = tempfile.TemporaryDirectory(prefix="villages-guide-")
@@ -155,7 +184,8 @@ def main():
                 page.wait_for_timeout(700)
                 page.locator("#res-header").scroll_into_view_if_needed()
                 page.wait_for_timeout(300)
-                shot(page, "times.jpg")
+                shot_whole(page, "times.jpg", PAGE_HEIGHT, first="#results-sec")
+                page.locator("#res-header").scroll_into_view_if_needed()
 
                 page.locator("#timeList .time-row-main").first.click()
                 page.wait_for_selector("#overlay.show", timeout=5000)
@@ -173,20 +203,18 @@ def main():
                 page.locator("#tab-request").click()
                 page.wait_for_timeout(400)
                 page.evaluate("window.scrollTo(0,0)")
-                shot(page, "requests.jpg")
+                shot_whole(page, "requests.jpg", PAGE_HEIGHT, last="#view-request .sec:has(#rq-date)")
+                shot_whole(page, "requests-golfers.jpg", PAGE_HEIGHT, first="#rq-golfers-sec")
 
                 page.locator("#tab-courses").click()
                 page.wait_for_timeout(2500)
                 page.evaluate("window.scrollTo(0,0)")
-                shot(page, "courses.jpg")
+                shot_whole(page, "courses.jpg", PAGE_HEIGHT)
 
                 page.locator("#hdr-badge").click()
                 page.wait_for_timeout(500)
                 page.wait_for_selector("#notify-section:not([hidden])", timeout=5000)
-                page.locator("#account-notify-heading").scroll_into_view_if_needed()
-                page.evaluate("document.querySelector('.account-dialog').scrollTop+=140")
-                page.wait_for_timeout(300)
-                shot(page, "account.jpg")
+                shot_whole(page, "account.jpg", "document.querySelector('.account-dialog').scrollHeight + 60")
                 context.close()
 
                 context, page = new_page(browser, user_agent=IPHONE_UA, dismissed=False)
