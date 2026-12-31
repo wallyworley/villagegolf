@@ -100,6 +100,18 @@ def shot(page, name):
     print("wrote", name)
 
 
+def shot_through(page, name, selector):
+    """Capture from the top of the page through the end of one element, so the
+    picture never stops partway through a row, a map, or a button."""
+    if WANTED and name not in WANTED:
+        return
+    end = page.locator(selector).evaluate("e => e.getBoundingClientRect().bottom + window.scrollY")
+    height = round(end) + 16
+    page.screenshot(path=str(OUT / name), type="jpeg", quality=80, full_page=True,
+                    clip={"x": 0, "y": 0, "width": page.viewport_size["width"], "height": height})
+    print("wrote", name, f"{page.viewport_size['width'] * 2}x{height * 2}")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     scratch = tempfile.TemporaryDirectory(prefix="villages-guide-")
@@ -120,7 +132,15 @@ def main():
                 page.goto(BASE + "/heatmap")
                 page.wait_for_selector("#heat-body .cell-count", timeout=15000)
                 page.wait_for_timeout(500)
-                shot(page, "open-times.jpg")
+                shot_through(page, "open-times.jpg", ".legend")
+                # The map images come from The Villages' public map server, as they do in the app.
+                page.goto(BASE + "/heatmap/map")
+                page.wait_for_selector("#picker button", timeout=15000)
+                page.wait_for_function(
+                    "() => { const t = [...document.querySelectorAll('.leaflet-tile')];"
+                    " return t.length > 0 && t.every(i => i.complete && i.naturalWidth > 0); }", timeout=20000)
+                page.wait_for_timeout(800)
+                shot_through(page, "open-times-map.jpg", ".legend")
                 page.goto(BASE)
                 page.wait_for_selector("#app .d-card", timeout=15000)
                 page.wait_for_timeout(900)
