@@ -75,7 +75,7 @@
     });
   }
 
-  window.VFInstall = {detectInstallPlatform, installCardMode, accountStatusText, shouldReloadForUpdate, appendWithLabels, appIsIdle, iosBrowser};
+  window.VFInstall = {detectInstallPlatform, installCardMode, accountStatusText, shouldReloadForUpdate, appendWithLabels, appIsIdle, iosBrowser, refresh: render};
 
   // Runtime state.
   let deferredPrompt = null;
@@ -144,7 +144,9 @@
   function renderCard(platform){
     const card = document.getElementById('install-card');
     if (!card) return;
-    const mode = installCardMode(platform, !!deferredPrompt, readDismissed() || installed, iosBrowser(window.navigator));
+    // One card at a time: after the heat map card shows, this one waits for the next page load.
+    const waiting = !!(window.VFHeatmapNews && window.VFHeatmapNews.hasShown());
+    const mode = installCardMode(platform, !!deferredPrompt, readDismissed() || installed || waiting, iosBrowser(window.navigator));
     card.textContent = '';
     if (mode === 'hidden') { card.setAttribute('hidden', ''); return; }
 

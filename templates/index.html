@@ -537,6 +537,14 @@
   </nav>
 
   <div class="app-view active" id="view-book">
+  <aside class="install-card" id="heatmap-news" aria-labelledby="heatmap-news-title" hidden>
+    <h2 class="install-card-title" id="heatmap-news-title">New: see where tee times are open</h2>
+    <p class="install-card-text">Pick your group size and see which courses have room over the next three days, on a grid or a map.</p>
+    <div class="install-card-actions">
+      <a class="install-primary" id="heatmap-news-open" href="/heatmap">Show me</a>
+      <button type="button" class="install-dismiss" id="heatmap-news-dismiss">Got it</button>
+    </div>
+  </aside>
   <aside class="install-card" id="install-card" aria-labelledby="install-card-title" hidden></aside>
   <div id="heatmap-link" style="margin-bottom:16px;" hidden><a class="secondary-btn full-width-btn" href="/heatmap">See where times are open</a></div>
 
@@ -954,6 +962,7 @@ function enterApp(d){
   BUDDIES=d.buddies||[];
   S.email=d.email||'';
   document.getElementById('heatmap-link').hidden=!d.heatmap;
+  window.VFHeatmapNews?.update(!!d.heatmap);
   updateHeader(d.display_name || d.username, d.primary);
   buildGolfers();
   buildDates();
@@ -1735,6 +1744,7 @@ async function deleteRequest(rid){
 <script src="/static/vendor/leaflet.markercluster/leaflet.markercluster.js"></script>
 <script src="/static/js/experience.js"></script>
 <script src="/static/js/interface.js"></script>
+<script src="/static/js/heatmap-news.js"></script>
 <script src="/static/js/install.js"></script>
 <script src="/static/js/notify.js"></script>
 </body>

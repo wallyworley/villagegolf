@@ -545,6 +545,76 @@ const ANDROID_UA = %s;
 """) % (json.dumps(INSTALL_JS), json.dumps(ANDROID_UA), json.dumps(IPHONE_UA))
         self.assertEqual(run_node(script).strip(), "ok")
 
+    # The one-time heat map card, run together with the Home Screen card.
+    def test_heatmap_news_card_shows_once_and_goes_first(self):
+        news = (STATIC / "js" / "heatmap-news.js").read_text(encoding="utf-8")
+        for element in ("heatmap-news", "heatmap-news-open", "heatmap-news-dismiss", "heatmap-link"):
+            self.assertIn(f'id="{element}"', INDEX)
+        self.assertLess(INDEX.index("/static/js/heatmap-news.js"), INDEX.index("/static/js/install.js"))
+        self.assertIn("window.VFHeatmapNews?.update(!!d.heatmap)", INDEX)
+        script = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const NEWS = %s, INSTALL = %s, ANDROID_UA = %s;
+const el = () => ({hidden: true, children: [], listeners: {}, className: '', _t: '',
+  setAttribute(n) { if (n === 'hidden') this.hidden = true; }, removeAttribute(n) { if (n === 'hidden') this.hidden = false; },
+  appendChild(c) { this.children.push(c); return c; }, addEventListener(t, h) { this.listeners[t] = h; },
+  insertAdjacentElement(w, c) { return c; }, remove() {},
+  get textContent() { return this._t; }, set textContent(v) { this._t = v; this.children = []; }});
+function boot(day, data, linkHidden, storage) {
+  const nodes = {};
+  for (const id of ['heatmap-news', 'heatmap-news-open', 'heatmap-news-dismiss', 'heatmap-link', 'install-card', 'install-account-status']) nodes[id] = el();
+  nodes['heatmap-link'].hidden = linkHidden;
+  const handlers = {};
+  const window = {isSecureContext: true, navigator: {userAgent: ANDROID_UA, platform: 'x', maxTouchPoints: 5}, matchMedia: () => ({matches: false}),
+    addEventListener(t, h) { handlers[t] = h; },
+    localStorage: storage || {getItem: (k) => (k in data ? data[k] : null), setItem(k, v) { data[k] = v; }}};
+  const RealDate = Date;
+  class FixedDate extends RealDate { constructor(...a) { if (a.length) super(...a); else super(day + 'T12:00:00'); } }
+  const document = {getElementById: (id) => nodes[id] || null, createElement: el, createElementNS: el, createTextNode: el};
+  const context = vm.createContext({window, document, Date: FixedDate});
+  vm.runInContext(NEWS, context);
+  vm.runInContext(INSTALL, context);
+  return {nodes, handlers, news: window.VFHeatmapNews};
+}
+const shows = (app) => [!app.nodes['heatmap-news'].hidden, !app.nodes['install-card'].hidden];
+
+// Signed out, or no heat map: only the Home Screen card can show.
+let data = {};
+let app = boot('2027-01-05', data, true);
+assert.deepEqual(shows(app), [false, true]);
+app.news.update(false);
+assert.deepEqual(shows(app), [false, true]);
+// Signing in shows the heat map card and puts the Home Screen card away, even after a late install prompt.
+app.news.update(true);
+assert.deepEqual(shows(app), [true, false]);
+app.handlers.beforeinstallprompt({preventDefault() {}});
+assert.deepEqual(shows(app), [true, false]);
+// Got it closes it, and the Home Screen card waits for the next visit.
+app.nodes['heatmap-news-dismiss'].listeners.click();
+assert.deepEqual(shows(app), [false, false]);
+app.news.update(true);
+assert.deepEqual(shows(app), [false, false]);
+assert.deepEqual(shows(boot('2027-01-05', data, false)), [false, true]);
+// Show me also closes it, and a page that signed in before the script loaded still shows it.
+data = {};
+app = boot('2027-01-05', data, false);
+assert.deepEqual(shows(app), [true, false]);
+app.nodes['heatmap-news-open'].listeners.click();
+assert.equal(data.vf_heatmap_news_dismissed, '1');
+// It stops by itself after the last day.
+assert.deepEqual(shows(boot('2027-01-30', {}, false)), [true, false]);
+assert.deepEqual(shows(boot('2027-01-31', {}, false)), [false, true]);
+// Blocked storage: closing still holds for the page view.
+const blocked = {getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }};
+app = boot('2027-01-05', {}, false, blocked);
+assert.deepEqual(shows(app), [true, false]);
+app.nodes['heatmap-news-dismiss'].listeners.click();
+assert.deepEqual(shows(app), [false, false]);
+console.log('ok');
+""" % (json.dumps(news), json.dumps(INSTALL_JS), json.dumps(ANDROID_UA))
+        self.assertEqual(run_node(script).strip(), "ok")
+
     # 12
     def test_account_help_section_and_guides_are_linked(self):
         dialog = INDEX[INDEX.index('id="account-overlay"'):]

@@ -448,6 +448,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .install-share-icon { width:20px; height:20px; display:inline-block; vertical-align:-4px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; color:var(--ink-accent); }
 .install-card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-top:12px; }
 .install-primary { min-height:48px; padding:10px 24px; border:0; border-radius:12px; background:var(--g2); color:#fff; font-size:16px; font-weight:750; cursor:pointer; }
+a.install-primary { display:inline-flex; align-items:center; text-decoration:none; }
 .install-link,.install-dismiss,.help-links a { min-height:48px; display:inline-flex; align-items:center; padding:8px 2px; border:0; background:transparent; color:var(--ink-accent); font-size:16px; font-weight:750; text-decoration:underline; cursor:pointer; }
 .install-account-btn { margin-top:12px; }
 .notify-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:12px; }
