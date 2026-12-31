@@ -35,7 +35,7 @@ Core modules:
 
 ## User Flow
 
-1. New user → register: enters TVN username, password, golf PIN, and optional email → system logs in, scrapes buddy list from glf109c, stores the profile in encrypted SQLite
+1. New user → register: enters TVN username, password, golf PIN, and optional email → system logs in, scrapes buddy list from glf109c, stores the profile in encrypted SQLite. `primary` (which golfer the account is) comes only from the page's "Your ID is" header, never from list order; emails and notifications for tee times that others book depend on it. `_link_own_golfers` confirms any account whose `own_golfer_checked` doesn't match `primary`, and a `profile.own_golfer_unconfirmed` log warning means one still needs attention
 2. Returning user → login: enters TVN username + TVN password + golf PIN. All three must match the stored values.
 3. Successful login/register sets a persistent Flask session cookie so the device stays signed in (~31 days)
 4. Buddy list can be refreshed or extended by adding a golfer ID manually

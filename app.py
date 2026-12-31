@@ -837,6 +837,7 @@ def _run_due_request_checks():
                 if request_watches.bump_attempt(w["id"]):  # retries exhausted
                     request_watches.mark_result(w["id"], "unknown")
             else:
+                user = _correct_own_golfer(w["username"], result) or user
                 reservations = result.get("reservations", []) or []
                 matched = request_watches.matching_reservation(w, reservations)
                 if matched:
@@ -859,7 +860,8 @@ def _request_watch_loop():
     while True:
         # Each pass is isolated so one raising pass cannot skip the others
         # for a whole loop interval.
-        for step in (_run_due_request_checks, _send_pending_request_notifications, _send_pending_outbox):
+        for step in (_link_own_golfers, _run_due_request_checks, _send_pending_request_notifications,
+                     _send_pending_outbox):
             try:
                 step()
             except Exception:
@@ -1058,6 +1060,84 @@ def _user_email(user_data):
         or user_data.get("imessage_address")
         or ""
     ).strip()
+
+
+def _own_golfer_linked(profile):
+    """Whether the Villages site itself confirmed which golfer this account is."""
+    primary_id = str(((profile or {}).get("primary") or {}).get("id") or "")
+    return bool(primary_id) and str((profile or {}).get("own_golfer_checked") or "") == primary_id
+
+
+def _correct_own_golfer(username, result):
+    """Link the account to the golfer ID the Villages page header names, and
+    return the updated profile, or None when nothing changed.
+
+    Accounts registered before October 23, 2026 were linked to the first name in
+    their alphabetical golfer list, so they missed every email and notification
+    about tee times other people booked. Removes the ID from the result, which
+    may go straight to the browser."""
+    own_id = str(result.pop("own_golfer_id", None) or "") if isinstance(result, dict) else ""
+    if not own_id.isdigit():
+        return None
+    try:
+        profile = _get_user(username)
+        if not profile:
+            return None
+        already_right = str((profile.get("primary") or {}).get("id")) == own_id
+        if already_right and _own_golfer_linked(profile):
+            return None
+
+        def relink(latest):
+            golfers = latest.setdefault("buddies", [])
+            own = next((b for b in golfers if str(b.get("id")) == own_id), None)
+            if own is None:
+                own = {"id": own_id, "name": f"Golfer #{own_id}", "initials": "G#"}
+                golfers.insert(0, own)
+            latest["primary"] = own
+            latest["own_golfer_checked"] = own_id
+            latest.pop("own_golfer_retry_after", None)
+        profile = user_store.update_user(username, relink)
+        app.logger.info("profile.own_golfer_%s user=%s", "confirmed" if already_right else "corrected", username)
+        return profile
+    except Exception:  # never let this change the response the golfer is waiting for
+        app.logger.exception("profile.own_golfer_correct_failed user=%s", username)
+        return None
+
+
+_OWN_GOLFER_RETRY = timedelta(hours=24)
+
+
+def _link_own_golfers():
+    """Ask the Villages site, once per account, which golfer the account belongs
+    to. Everyone on a tee time gets its emails and notifications through this
+    link, and a golfer whom others book may not open the app for months.
+
+    Reads the reservations page with the account's saved sign-in, only while no
+    golfer is using the app. An account that can't be confirmed waits a day, so
+    an outdated password is never tried over and over."""
+    for username, profile in _all_users().items():
+        now = datetime.now(timezone.utc)
+        if (_own_golfer_linked(profile) or str(profile.get("own_golfer_retry_after") or "") > now.isoformat()
+                or not profile.get("tvn_password") or not profile.get("golf_password")):
+            continue
+        if heatmap.in_blackout(now) or not _heatmap_worker_quiet():
+            return  # the next pass continues
+        result = get_worker().call(
+            "view_my_tee_times",
+            request_id="link",
+            action="link_own_golfer",
+            tvn_username=username,
+            tvn_password=profile["tvn_password"],
+            golf_password=profile["golf_password"],
+        )
+        if not _recent_worker_activity(username):
+            _release_booker_session(username)
+        _correct_own_golfer(username, result)
+        if not _own_golfer_linked(_get_user(username)):
+            retry = (now + _OWN_GOLFER_RETRY).isoformat()
+            user_store.update_user(username, lambda latest: latest.update(own_golfer_retry_after=retry))
+            app.logger.warning("profile.own_golfer_unconfirmed user=%s", username)
+        _watch_pause()
 
 
 def _booking_recipients(golfer_ids, booking_result, course_name, booking_username):
@@ -1737,6 +1817,7 @@ def register_user():
         "golf_password": golf_password,
         "display_name": display_name,
         "primary": primary,
+        "own_golfer_checked": result.get("own_golfer_id"),
         "buddies": buddies,
         "email": email or (_user_email(existing) if existing else ""),
         "preferences": website_preferences.get_preferences(existing or {}),
@@ -1792,13 +1873,15 @@ def refresh_buddies():
         for old_buddy in profile.get("buddies", []):
             if old_buddy["id"] not in scraped_ids:
                 fresh_buddies.append(old_buddy)
-        profile["primary"] = result.get("primary")
+        if result.get("own_golfer_id"):
+            profile["primary"] = result.get("primary")
+            profile["own_golfer_checked"] = result["own_golfer_id"]
         profile["buddies"] = fresh_buddies
     user = user_store.update_user(username, merge_buddies)
     if not user:
         return jsonify({"ok": False, "error": "Please sign in again."}), 401
 
-    return jsonify({"ok": True, "primary": user["primary"], "buddies": user["buddies"]})
+    return jsonify({"ok": True, "primary": user.get("primary"), "buddies": user["buddies"]})
 
 
 @app.route("/api/add-buddy", methods=["POST"])
@@ -1933,6 +2016,7 @@ def get_tee_times():
         guest_count  = parsed["guest_count"],
         time_filter  = data.get("time_filter"),
     )
+    _correct_own_golfer(username, result)
     if result.get("success") and (parsed["time_from"] or parsed["time_to"]):
         from golf_service import _parse_time, _to_real_hour
         def in_window(item):
@@ -1978,6 +2062,7 @@ def my_tee_times():
         tvn_password=user["tvn_password"],
         golf_password=user["golf_password"],
     )
+    _correct_own_golfer(username, result)
     elapsed_ms = int((time.monotonic() - started) * 1000)
     app.logger.info(
         "api.done request_id=%s action=my_tee_times duration_ms=%s success=%s count=%s",

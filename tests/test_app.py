@@ -427,6 +427,72 @@ class ApiTests(unittest.TestCase):
         self.assertIn("8:15 AM", text)
         self.assertIn("matching your request details", send.call_args_list[1].args[2])
 
+    # Every account must be linked to its own golfer, as the Villages site reports it.
+    def mislinked(self, username="partner", **changes):
+        """An account from before the fix, linked to the first name in its list."""
+        profile = {"tvn_password": "x", "golf_password": "1", "email": f"{username}@example.invalid",
+                   "primary": {"id": "100", "name": "Alice First"},
+                   "buddies": [{"id": "100", "name": "Alice First"}, {"id": "222", "name": "Test Partner"}]}
+        self.api.user_store.set_user(username, {**profile, **changes})
+
+    def link_pass(self, *own_ids):
+        self.worker.call.side_effect = lambda name, **k: (
+            {"success": True} if name == "release_session" else
+            {"success": True, "verified": True, "reservations": [], "own_golfer_id": own_ids[0]})
+        with patch.object(self.api, "_watch_pause"), patch.object(self.api, "_worker", None), \
+             patch.object(self.api.heatmap, "in_blackout", return_value=False):
+            self.api._worker_activity.clear()
+            self.api._link_own_golfers()
+        self.worker.call.side_effect = None
+
+    def test_every_account_is_linked_to_its_own_golfer_once(self):
+        self.api.user_store.delete_user("golfer")
+        self.mislinked()
+        self.link_pass("222")
+        profile = self.api.user_store.get_user("partner")
+        self.assertEqual(profile["primary"], {"id": "222", "name": "Test Partner"})
+        self.assertTrue(self.api._own_golfer_linked(profile))
+        self.assertEqual([c.args[0] for c in self.worker.call.call_args_list], ["view_my_tee_times", "release_session"])
+        self.link_pass("222")
+        self.assertEqual(self.worker.call.call_count, 2, "a confirmed account is not checked again")
+        # The corrected golfer is emailed when someone else books them.
+        booked = {"reservation_no": "1", "display_time": "8:00 AM", "date_label": "Saturday"}
+        self.assertEqual([r["username"] for r in self.api._booking_recipients(["222"], booked, "Silver Lake", None)],
+                         ["partner"])
+
+    def test_unconfirmed_link_waits_a_day_and_never_guesses(self):
+        self.api.user_store.delete_user("golfer")
+        self.mislinked(primary=None)
+        self.link_pass(None)
+        profile = self.api.user_store.get_user("partner")
+        self.assertIsNone(profile["primary"])
+        self.assertFalse(self.api._own_golfer_linked(profile))
+        calls = self.worker.call.call_count
+        self.link_pass("222")
+        self.assertEqual(self.worker.call.call_count, calls, "no second sign-in within a day")
+
+    def test_link_check_yields_to_golfers_and_the_morning_rush(self):
+        self.mislinked()
+        with patch.object(self.api, "_heatmap_worker_quiet", return_value=False):
+            self.api._link_own_golfers()
+        with patch.object(self.api.heatmap, "in_blackout", return_value=True):
+            self.api._link_own_golfers()
+        self.worker.call.assert_not_called()
+
+    def test_normal_use_corrects_the_link_and_hides_the_id_from_the_page(self):
+        self.api.user_store.update_user("golfer", lambda u: u.update(primary={"id": "222", "name": "Test Buddy"}))
+        self.worker.call.return_value = {"success": True, "verified": True, "reservations": [], "own_golfer_id": "111"}
+        response = self.client.get("/api/my-tee-times")
+        self.assertNotIn("own_golfer_id", response.json)
+        self.assertEqual(self.api.user_store.get_user("golfer")["primary"]["name"], "Test Golfer")
+
+    def test_refresh_keeps_the_link_when_the_site_does_not_name_the_golfer(self):
+        self.api.user_store.update_user("golfer", lambda u: u.update(primary={"id": "111", "name": "Test Golfer"}))
+        self.worker.call.return_value = {"success": True, "primary": None, "own_golfer_id": None,
+                                         "buddies": [{"id": "100", "name": "Alice First"}]}
+        self.assertEqual(self.client.post("/api/refresh-buddies").status_code, 200)
+        self.assertEqual(self.api.user_store.get_user("golfer")["primary"]["id"], "111")
+
     def test_due_watch_checks_are_capped_and_paused(self):
         w = self.api.request_watches
         ids = [w.add_watch(f"user{i}", None, "20260912", "Saturday", [], "") for i in range(3)]

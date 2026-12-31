@@ -149,6 +149,15 @@ def _own_golfer_id(page_text):
     return match.group(1) if match else None
 
 
+def _page_golfer_id(page):
+    """The signed-in golfer's ID from the open page, or None. Never raises: it
+    is a side detail that must not fail a search or a reservations list."""
+    try:
+        return _own_golfer_id(page.inner_text("body", timeout=2000))
+    except Exception:
+        return None
+
+
 def _clean_golfer_name(raw_name, golfer_id=None):
     """Strip trailing golfer ID from a Villages display name.
     e.g. 'Marcia Ann Worley 640405' → 'Marcia Ann Worley'"""
@@ -1122,6 +1131,7 @@ class GolfService:
 
             buddies = []
             primary = None
+            own_id = None
             if golfer_select:
                 raw_options = golfer_select.evaluate("""select => {
                     return Array.from(select.options).map(opt => ({
@@ -1146,11 +1156,12 @@ class GolfService:
                     name = f"Golfer #{own_id}"
                     primary = {"id": own_id, "name": name, "initials": _initials(name)}
                     buddies.insert(0, primary)
-                if primary is None and buddies:
+                if own_id is None:
+                    # Never guess: a wrong link sends this golfer's emails to
+                    # nobody. app._link_own_golfers asks again until it is known.
                     logger.warning("fetch_buddy_list: no golfer ID in the page header user=%s", tvn_username)
-                    primary = buddies[0]
 
-            return {"success": True, "primary": primary, "buddies": buddies}
+            return {"success": True, "primary": primary, "buddies": buddies, "own_golfer_id": own_id}
 
         except PWTimeout:
             # Record where we stalled; a bare timeout with no URL leaves the
@@ -1215,6 +1226,7 @@ class GolfService:
             # normal search path. Reconciliation may only accept a reservation
             # identity that did not exist before this search.
             self._nav_to_glf109a(page)
+            own_golfer_id = _page_golfer_id(page)
             preexisting_ids = self._capture_before_state(page, tvn_username)
             self._setup_reservation(
                 page, num_golfers, has_guests, course_type, golfer_ids, date_str,
@@ -1243,6 +1255,7 @@ class GolfService:
                 "times": times,
                 "date_label": date_label,
                 "search_id": search_id,
+                "own_golfer_id": own_golfer_id,
             }
         except PWTimeout:
             self._close_active()
@@ -1263,7 +1276,8 @@ class GolfService:
             self._nav_to_glf109a(page)
             reservations = self._extract_reservations(page)
             self._active.ts = _time.time()
-            return {"success": True, "verified": True, "reservations": reservations}
+            return {"success": True, "verified": True, "reservations": reservations,
+                    "own_golfer_id": _page_golfer_id(page)}
         except PWTimeout:
             self._close_active()
             return {"success": False, "error": _timeout_error()}

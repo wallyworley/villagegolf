@@ -553,8 +553,35 @@ class GolfServiceTests(unittest.TestCase):
         self.assertEqual(missing["primary"]["id"], "100009")
         self.assertEqual(missing["buddies"][0]["id"], "100009")
         with self.assertLogs("golf_service", "WARNING"):
-            legacy = self._buddy_list("")
-        self.assertEqual(legacy["primary"]["id"], "100002")
+            unknown = self._buddy_list("")
+        self.assertIsNone(unknown["primary"], "never guess which golfer signed in")
+        self.assertIsNone(unknown["own_golfer_id"])
+        self.assertEqual(len(unknown["buddies"]), 2)
+        self.assertEqual(result["own_golfer_id"], "100001")
+
+    def test_reservations_page_reports_whose_account_it_is(self):
+        def listing(page):
+            class ListService(GolfService):
+                def _get_or_create_session(self, _username):
+                    self._active = types.SimpleNamespace(ts=0)
+                    return None, page
+
+                def _ensure_logged_in(self, *_args):
+                    pass
+
+                def _nav_to_glf109a(self, _page):
+                    pass
+
+                def _extract_reservations(self, _page):
+                    return []
+
+            return ListService().view_my_tee_times("walter", "pw", "pin")
+
+        page = types.SimpleNamespace(inner_text=lambda _selector, timeout=None: VILLAGES_HEADER)
+        self.assertEqual(listing(page)["own_golfer_id"], "100001")
+        unreadable = listing(types.SimpleNamespace())  # reading the header fails
+        self.assertTrue(unreadable["success"])
+        self.assertIsNone(unreadable["own_golfer_id"])
 
     def test_allocation_code_uses_the_nine_starting_hole(self):
         # Course cells as glf109e shows them (captured October 23, 2026).
