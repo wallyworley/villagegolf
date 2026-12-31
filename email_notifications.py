@@ -123,11 +123,12 @@ def send_email(recipient_email, subject, text_body, html_body=None):
 
 
 def send_request_result(recipient_email, result, play_date_label,
-                        courses=None, reservation=None):
+                        courses=None, reservation=None, requested_by=None):
     """Notify a golfer of their tee-time request outcome after the nightly
     assignment. `result` is 'assigned', 'not_assigned', or 'unknown'.
     `reservation` (when assigned) is a dict with reservation_no/course/
-    display_time."""
+    display_time. `requested_by` is set when the recipient is another golfer on
+    the request, and names the golfer who submitted it."""
     date = play_date_label or "your requested date"
     course_list = ", ".join(courses) if courses else ""
 
@@ -136,8 +137,10 @@ def send_request_result(recipient_email, result, play_date_label,
         course = reservation.get("course", "") or course_list
         tee = reservation.get("display_time") or reservation.get("time") or ""
         subject = f"Matching Tee Time Found: {date}"
+        found = ("We found a reservation matching your request details." if not requested_by else
+                 f"We found a reservation matching the request {requested_by} submitted for your group.")
         text = (
-            "We found a reservation matching your request details.\n"
+            f"{found}\n"
             "This confirms a reservation is listed, not how it was assigned.\n\n"
             f"Date: {date}\n"
             f"Time: {tee}\n"
@@ -146,7 +149,7 @@ def send_request_result(recipient_email, result, play_date_label,
             "See 'My Tee Times' in the app for details."
         )
         html = (
-            "<p><strong>We found a reservation matching your request details.</strong></p>"
+            f"<p><strong>{escape(found)}</strong></p>"
             "<p>This confirms a reservation is listed, not how it was assigned.</p>"
             f"<p>Date: {escape(str(date))}<br>Time: {escape(str(tee))}<br>Course: {escape(str(course))}<br>"
             f"Reservation #{escape(str(res_no))}</p>"

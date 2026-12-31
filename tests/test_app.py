@@ -339,6 +339,94 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(record["notification_status"], "pending")
         self.assertEqual(record["notification_attempts"], 1)
 
+    # A tee time that came from an advance request reaches everyone on it.
+    def request_group(self):
+        """Four golfers: the submitter, one with an account and email, one with an
+        account but no email, and one with no account."""
+        store = self.api.user_store
+        store.update_user("golfer", lambda u: u.update(primary={"id": "111", "name": "Test Golfer"}))
+        store.set_user("partner", {"tvn_password": "x", "golf_password": "1", "email": "partner@example.invalid",
+                                   "primary": {"id": "222", "name": "Test Partner"}})
+        store.set_user("noemail", {"tvn_password": "x", "golf_password": "1", "email": "",
+                                   "primary": {"id": "333", "name": "No Email"}})
+        store.set_user("outsider", {"tvn_password": "x", "golf_password": "1", "email": "outsider@example.invalid",
+                                    "primary": {"id": "999", "name": "Not Playing"}})
+        w = self.api.request_watches
+        wid = w.add_watch("golfer", "123456", "20260912", "Saturday, 9/12/2026", ["Silver Lake"],
+                          "fixture@example.invalid", preferences={"golfer_ids": ["111", "222", "333", "444"]})
+        with closing(w._connect()) as conn, conn:
+            conn.execute("UPDATE request_watches SET check_after='2000-01-01 00:00:00' WHERE id=?", (wid,))
+        return {"reservation_no": "654321", "course": "Silver Lake", "play_date": "2026-09-12",
+                "display_time": "8:15 AM", "time": "8:15 AM"}
+
+    def outbox(self):
+        with closing(self.api.request_watches._connect()) as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM notification_outbox ORDER BY id").fetchall()]
+
+    def run_watch_pass(self, reservations, send):
+        self.worker.call.return_value = {"success": True, "verified": True, "reservations": reservations}
+        with patch.object(self.api, "send_request_result", send):
+            self.api._run_due_request_checks()
+            self.api._send_pending_request_notifications()
+            self.api._send_pending_outbox()
+
+    def test_assigned_request_emails_every_registered_golfer_once(self):
+        reservation = self.request_group()
+        send = Mock(return_value=True)
+        self.run_watch_pass([reservation], send)
+        self.assertEqual([c.args[0] for c in send.call_args_list],
+                         ["fixture@example.invalid", "partner@example.invalid"])
+        partner = send.call_args_list[1]
+        self.assertEqual(partner.args[1], "matched")
+        self.assertEqual(partner.kwargs["requested_by"], "Test Golfer")
+        self.assertEqual(partner.kwargs["play_date_label"], "Saturday, 9/12/2026")
+        self.assertEqual(partner.kwargs["reservation"]["reservation_no"], "654321")
+        self.assertEqual([(r["username"], r["status"]) for r in self.outbox()], [("partner", "sent")])
+        self.run_watch_pass([reservation], send)  # later passes never repeat it
+        self.assertEqual(send.call_count, 2)
+
+    def test_assigned_request_follows_the_golfers_listed_on_the_reservation(self):
+        reservation = self.request_group()
+        watch = self.api.request_watches.all_watches()[0]
+        self.api._enqueue_result_for_group(watch, self.api.user_store.get_user("golfer"),
+                                           {**reservation, "golfer_ids": ["111", "999"]})
+        self.assertEqual([r["username"] for r in self.outbox()], ["outsider"])
+
+    def test_failed_group_email_retries_without_repeating_the_submitter(self):
+        reservation = self.request_group()
+        send = Mock(side_effect=lambda email, *a, **k: email != "partner@example.invalid")
+        self.run_watch_pass([reservation], send)
+        row = self.outbox()[0]
+        self.assertEqual((row["status"], row["attempts"]), ("pending", 1))
+        self.assertEqual(self.api.request_watches.all_watches()[0]["notification_status"], "sent")
+
+    def test_group_email_problem_never_blocks_the_submitter(self):
+        reservation = self.request_group()
+        send = Mock(return_value=True)
+        with patch.object(self.api, "_enqueue_result_for_group", side_effect=RuntimeError("boom")):
+            self.run_watch_pass([reservation], send)
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["fixture@example.invalid"])
+
+    def test_unconfirmed_request_emails_only_the_submitter(self):
+        self.request_group()
+        send = Mock(return_value=True)
+        with patch.object(self.api.request_watches, "bump_attempt", return_value=True):
+            self.run_watch_pass([], send)
+        self.assertEqual([c.args[:2] for c in send.call_args_list], [("fixture@example.invalid", "unknown")])
+        self.assertEqual(self.outbox(), [])
+
+    def test_group_request_email_names_the_submitter(self):
+        reservation = {"reservation_no": "654321", "course": "Silver Lake", "display_time": "8:15 AM"}
+        with patch.object(email_notifications, "send_email", return_value=True) as send:
+            email_notifications.send_request_result("a@example.invalid", "matched", "Saturday", [], reservation,
+                                                    requested_by="Pat <b>")
+            email_notifications.send_request_result("a@example.invalid", "matched", "Saturday", [], reservation)
+        _to, _subject, text, html = send.call_args_list[0].args
+        self.assertIn("the request Pat <b> submitted for your group", text)
+        self.assertIn("Pat &lt;b&gt;", html)
+        self.assertIn("8:15 AM", text)
+        self.assertIn("matching your request details", send.call_args_list[1].args[2])
+
     def test_due_watch_checks_are_capped_and_paused(self):
         w = self.api.request_watches
         ids = [w.add_watch(f"user{i}", None, "20260912", "Saturday", [], "") for i in range(3)]

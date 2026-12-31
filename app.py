@@ -503,6 +503,34 @@ def _send_pending_request_notifications():
             app.logger.exception("request_watch.notify_error")
 
 
+def _enqueue_result_for_group(watch, submitter, reservation):
+    """Queue the tee time an advance request produced for the other registered
+    golfers in the group, as _booking_recipients does for a direct booking. The
+    submitter's own email goes through _send_pending_request_notifications.
+    Uses the golfers listed on the reservation, or the requested golfers when
+    the Villages page lists none."""
+    prefs = json.loads(watch.get("preferences") or "{}")
+    golfer_ids = {str(g) for g in reservation.get("golfer_ids") or prefs.get("golfer_ids") or []}
+    payload = {
+        "play_date_label": watch.get("play_date_label") or watch["play_date"],
+        "reservation": {k: reservation.get(k) for k in ("reservation_no", "course", "display_time", "time")},
+        "requested_by": (submitter.get("primary") or {}).get("name") or submitter.get("display_name")
+        or "another golfer",
+    }
+    seen_emails = {_user_email(submitter).casefold()}
+    count = 0
+    for username, user in _all_users().items():
+        primary_id = (user.get("primary") or {}).get("id")
+        email = _user_email(user)
+        if (username == watch["username"] or not primary_id or str(primary_id) not in golfer_ids
+                or not email or email.casefold() in seen_emails):
+            continue
+        seen_emails.add(email.casefold())
+        request_watches.enqueue_notification("request_result", username, email, payload)
+        count += 1
+    app.logger.info("request_watch.group_enqueued id=%s golfers=%d count=%d", watch["id"], len(golfer_ids), count)
+
+
 _PUSH_KINDS = frozenset({"push_booking", "push_reminder"})
 _REMINDER_STALE_BEFORE_TEE = timedelta(hours=1)
 _REMINDER_DEFER_SECONDS = 600
@@ -707,14 +735,19 @@ def _recipients_still_booked(recipients, booker, golfer_ids):
 
 
 def _deliver_outbox_row(row):
-    """Deliver one claimed non-push outbox row (booking confirmation emails).
+    """Deliver one claimed non-push outbox row: a booking confirmation, or an
+    advance-request result for a golfer who did not submit the request.
     An unknown kind fails immediately."""
-    if row["kind"] != "booking_confirmation":
+    if row["kind"] not in ("booking_confirmation", "request_result"):
         request_watches.finish_outbox(row["id"], False, exhaust=True)
         app.logger.warning("email.outbox_unknown_kind id=%s kind=%s", row["id"], row["kind"])
         return
     try:
-        sent = send_booking_confirmation(row["email"], **json.loads(row["payload"]))
+        payload = json.loads(row["payload"])
+        if row["kind"] == "request_result":
+            sent = send_request_result(row["email"], "matched", **payload)
+        else:
+            sent = send_booking_confirmation(row["email"], **payload)
         request_watches.finish_outbox(row["id"], bool(sent))
         app.logger.info(
             "email.outbox_sent id=%s user=%s sent=%s", row["id"], row["username"], bool(sent),
@@ -807,7 +840,11 @@ def _run_due_request_checks():
                 reservations = result.get("reservations", []) or []
                 matched = request_watches.matching_reservation(w, reservations)
                 if matched:
-                    request_watches.mark_result(w["id"], "matched", matched)
+                    if request_watches.mark_result(w["id"], "matched", matched):
+                        try:
+                            _enqueue_result_for_group(w, user, matched)
+                        except Exception:  # the submitter's own email must still go out
+                            app.logger.exception("request_watch.group_enqueue_failed id=%s", w["id"])
                 elif request_watches.bump_attempt(
                     w["id"], allow_exhaust=request_watches.assignment_grace_passed(w)
                 ):
